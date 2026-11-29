@@ -168,19 +168,20 @@ jobs:
 ### Deploying the PlanetesLAB sites
 
 1. Push this repository before the crate changes. The shared workflow and rustdoc logo are on `main`.
-2. Give the eight caller repositories access to the Actions variable and secret above. Push the callers
+2. Give the seven caller repositories access to the Actions variable and secret above. Push the callers
    to their default branches and check the **Documentation** runs. Citrus, Kappa, and Spectre each
-   produce a native mdBook site as well as rustdoc.
+   produce a native mdBook site as well as rustdoc. [codata's API docs](https://docs.rs/codata/latest/codata/)
+   are hosted on docs.rs.
 3. Keep the existing proxied `docs` DNS record. Add a proxied `AAAA` record named `books` with
    address `100::` if that hostname has no record. In **Workers & Pages**, assign these routes:
 
    | Worker | Route |
    | --- | --- |
    | `kappa-api-docs-preview` | `docs.planeteslab.org/kappa/*` (existing) |
-   | `<path>-api-docs` | `docs.planeteslab.org/<path>/*` for citrus, codata, planetes-ext, rendezvous, spectre, suitesparse, sundials |
+   | `<path>-api-docs` | `docs.planeteslab.org/<path>/*` for citrus, planetes-ext, rendezvous, spectre, suitesparse, sundials |
    | `<path>-book` | `books.planeteslab.org/<path>/*` for citrus, kappa, spectre |
 
-4. Verify the eight API landing pages and the three books on their public hosts, then push Quartz
+4. Verify the seven API landing pages and the three books on their public hosts, then push Quartz
    on `v5`. The Quartz changes update the Software Suite links and remove the old book pages
    and `mdbook-nav`. The old book and chapter URLs can return 404.
 5. Confirm that the new rustdoc logo loads, then delete the retired `PlanetesLAB/documentation`
