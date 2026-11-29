@@ -19,6 +19,10 @@ on:
         description: Document all workspace libraries, with package as the landing page
         type: boolean
         default: false
+      all-features:
+        description: Enable all Cargo features when building the API docs
+        type: boolean
+        default: false
       macos:
         description: Build API docs on macOS for libraries that require Apple frameworks
         type: boolean
@@ -99,6 +103,7 @@ jobs:
           DEPS_TOKEN: ${{ secrets.DEPS_TOKEN }}
           PACKAGE: ${{ inputs.package }}
           DOCUMENT_WORKSPACE: ${{ inputs.workspace }}
+          ALL_FEATURES: ${{ inputs.all-features }}
           RUSTDOC_HEADER: ${{ inputs.rustdoc-header }}
         run: |
           if [ -n "$DEPS_TOKEN" ]; then
@@ -135,6 +140,9 @@ jobs:
           selection=(--package "$PACKAGE")
           if [ "$DOCUMENT_WORKSPACE" = true ]; then
             selection=(--workspace)
+          fi
+          if [ "$ALL_FEATURES" = true ]; then
+            selection+=(--all-features)
           fi
           cargo +stable doc --locked --no-deps --document-private-items --lib \
             "${selection[@]}" --target-dir target

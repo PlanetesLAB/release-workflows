@@ -151,6 +151,8 @@ jobs:
 - Set `library` if Cargo's library target name differs from the package name with hyphens replaced by
   underscores. Use `workspace: true` to also build the other libraries in a Cargo workspace. The
   shared KaTeX header renders math in rustdoc unless the caller supplies its own `rustdoc-header`.
+- Use `all-features: true` for libraries whose optional features can build together on the docs
+  runner. `planetes-ext` enables it to document its complex-number aliases and Serde support.
 - Citrus sets `macos: true` because its Rust build uses Apple's Accelerate framework and
   `brew-packages: cfitsio` for FITS support. Other API builds and all book builds use Ubuntu.
 - For a book, point `book-dir` at a directory with `book.toml` and set `output.html.site-url` to
@@ -204,4 +206,6 @@ After the first deploy, add these fallback routes in the Cloudflare dashboard:
 | `books-index` | `books.planeteslab.org/*` |
 
 Retain the existing crate and book routes. Cloudflare selects the more specific route for each
-crate or book. Verify both host roots and at least one existing path on each host.
+crate or book. The fallback Workers also redirect crate paths without a trailing slash using the
+`_redirects` files next to the index sources. Update those files when adding or retiring routes.
+Verify both host roots and at least one crate path with and without a trailing slash on each host.
