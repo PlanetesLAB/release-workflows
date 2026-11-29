@@ -151,8 +151,8 @@ jobs:
 - Set `library` if Cargo's library target name differs from the package name with hyphens replaced by
   underscores. Use `workspace: true` to also build the other libraries in a Cargo workspace. The
   shared KaTeX header renders math in rustdoc unless the caller supplies its own `rustdoc-header`.
-- Citrus sets `macos: true` because its Rust build uses Apple's Accelerate framework. Other API
-  builds and all book builds use Ubuntu.
+- Citrus sets `macos: true` because its Rust build uses Apple's Accelerate framework and
+  `brew-packages: cfitsio` for FITS support. Other API builds and all book builds use Ubuntu.
 - For a book, point `book-dir` at a directory with `book.toml` and set `output.html.site-url` to
   `/<path>/`. The Worker is named `<path>-book` and its route is `books.planeteslab.org/<path>/*`.
 - For artifact-only builds, omit `worker`, `cloudflare-account-id`, and `CLOUDFLARE_API_TOKEN`. Pass

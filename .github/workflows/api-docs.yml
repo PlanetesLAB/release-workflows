@@ -30,6 +30,10 @@ on:
         description: Space-separated Ubuntu build dependencies
         type: string
         default: ""
+      brew-packages:
+        description: Space-separated macOS build dependencies
+        type: string
+        default: ""
       book-dir:
         description: Optional directory containing book.toml
         type: string
@@ -79,6 +83,14 @@ jobs:
           read -r -a packages <<< "$APT_PACKAGES"
           sudo apt-get update
           sudo apt-get install -y -- "${packages[@]}"
+
+      - name: Install macOS API build dependencies
+        if: matrix.kind == 'api' && inputs.macos && inputs.brew-packages != ''
+        env:
+          BREW_PACKAGES: ${{ inputs.brew-packages }}
+        run: |
+          read -r -a packages <<< "$BREW_PACKAGES"
+          brew install "${packages[@]}"
 
       - name: Build rustdoc
         if: matrix.kind == 'api'
