@@ -186,3 +186,22 @@ jobs:
    and `mdbook-nav`. The old book and chapter URLs can return 404.
 5. Confirm that the new rustdoc logo loads, then delete the retired `PlanetesLAB/documentation`
    repository in GitHub.
+
+### Documentation indexes
+
+The [API index](landing-pages/docs/src/index.md) and [books index](landing-pages/books/src/index.md)
+are single-page mdBook sites using its built-in Rust and Ayu themes. Update their lists when a site
+is added or retired.
+Give this repository access to the `CLOUDFLARE_ACCOUNT_ID` Actions variable and
+`CLOUDFLARE_API_TOKEN` Actions secret. The **Documentation indexes** workflow publishes both
+Workers on changes to the indexes on `main`. You can also run it manually.
+
+After the first deploy, add these fallback routes in the Cloudflare dashboard:
+
+| Worker | Route |
+| --- | --- |
+| `docs-index` | `docs.planeteslab.org/*` |
+| `books-index` | `books.planeteslab.org/*` |
+
+Retain the existing crate and book routes. Cloudflare selects the more specific route for each
+crate or book. Verify both host roots and at least one existing path on each host.

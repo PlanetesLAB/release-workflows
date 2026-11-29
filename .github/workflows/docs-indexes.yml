@@ -1,0 +1,64 @@
+name: Documentation indexes
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/docs-indexes.yml
+      - landing-pages/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-indexes
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [docs, books]
+    env:
+      SITE: ${{ matrix.site }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install mdBook
+        run: cargo +stable install --locked --version 0.5.4 mdbook
+
+      - name: Build the index
+        run: |
+          mdbook build --dest-dir "$GITHUB_WORKSPACE/dist" "landing-pages/$SITE"
+          cat > wrangler-index.json <<EOF
+          {
+            "name": "$SITE-index",
+            "compatibility_date": "2026-10-13",
+            "workers_dev": true,
+            "assets": { "directory": "./dist" }
+          }
+          EOF
+
+      - name: Deploy the index
+        id: deploy
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.148.0"
+          command: deploy --config wrangler-index.json
+
+      - name: Verify the index
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          test -n "$PREVIEW_URL"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 10 \
+            --output "$RUNNER_TEMP/index.html" "${PREVIEW_URL%/}/"
+          grep -Fq "https://$SITE.planeteslab.org/" "$RUNNER_TEMP/index.html"

@@ -1,0 +1,15 @@
+[book]
+title = "PlanetesLAB"
+language = "en"
+
+[output.html]
+default-theme = "rust"
+preferred-dark-theme = "ayu"
+no-section-label = true
+sidebar-header-nav = false
+
+[output.html.search]
+enable = false
+
+[output.html.print]
+enable = false
