@@ -104,3 +104,84 @@ outputs are uploaded as run artifacts (`api`, `book-html`, `book-pdf`), which on
 With `deploy: true` the HTML manual, never the API reference, is also published to GitHub Pages. The caller must
 then grant `pages: write` and `id-token: write`. It runs on every push and pull request; it never releases anything.
 Move the `v1` tag after adding it, as above.
+
+### Rust API docs on Cloudflare
+
+`.github/workflows/api-docs.yml` builds the selected Cargo library in the calling repository,
+uploads the API docs as a GitHub Actions artifact, and optionally deploys that artifact to Cloudflare Workers.
+With `book-dir` set, it also builds the mdBook HTML in a separate job and uploads it as a second artifact.
+It publishes the crate at `docs.planeteslab.org/<path>/` and modules at `docs.planeteslab.org/<path>/<module>/`.
+The build relocates rustdoc's crate directory, adjusts relative links, and adds redirects for the previous
+nested URLs. The rustdoc search index and JavaScript retain their generated format. Search result links
+that use an old path follow the same redirects as bookmarks. If an old URL is also the canonical URL of
+a same-named module, as with `/rendezvous/rendezvous/`, it serves the module.
+
+In the crate repository, add a caller at `.github/workflows/api-docs.yml`. The following example uses
+Kappa's settings. Publish the shared workflow to `main` before pushing the callers.
+
+```yaml
+name: Documentation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api-docs:
+    uses: PlanetesLAB/release-workflows/.github/workflows/api-docs.yml@main
+    with:
+      package: kappa
+      path: kappa
+      book-dir: book
+      worker: kappa-api-docs-preview
+      cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    secrets:
+      DEPS_TOKEN: ${{ secrets.DEPS_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+```
+
+- Set `library` if Cargo's library target name differs from the package name with hyphens replaced by
+  underscores. Use `workspace: true` to also build the other libraries in a Cargo workspace. The
+  shared KaTeX header renders math in rustdoc unless the caller supplies its own `rustdoc-header`.
+- Citrus sets `macos: true` because its Rust build uses Apple's Accelerate framework. Other API
+  builds and all book builds use Ubuntu.
+- For a book, point `book-dir` at a directory with `book.toml` and set `output.html.site-url` to
+  `/<path>/`. The Worker is named `<path>-book` and its route is `books.planeteslab.org/<path>/*`.
+- For artifact-only builds, omit `worker`, `cloudflare-account-id`, and `CLOUDFLARE_API_TOKEN`. Pass
+  `DEPS_TOKEN` for private PlanetesLAB Git dependencies when required.
+- For publishing, set `CLOUDFLARE_ACCOUNT_ID` as an Actions variable and `CLOUDFLARE_API_TOKEN` as an Actions
+  secret accessible to the calling repository. Deployment runs only on push or manual dispatch on its
+  default branch. In Cloudflare, assign `docs.planeteslab.org/<path>/*` to the selected Worker and ensure the
+  `docs` and `books` hostnames have proxied DNS records. Create one proxied placeholder record per
+  hostname used, then add each path as a Worker route in Cloudflare.
+- When onboarding a crate, verify its landing page, open a module and a source link, and follow a
+  search result. Visit an old nested URL to verify that it redirects to the corresponding shorter URL.
+
+### Deploying the PlanetesLAB sites
+
+1. Push this repository before the crate changes. The shared workflow and rustdoc logo are on `main`.
+2. Give the eight caller repositories access to the Actions variable and secret above. Push the callers
+   to their default branches and check the **Documentation** runs. Citrus, Kappa, and Spectre each
+   produce a native mdBook site as well as rustdoc.
+3. Keep the existing proxied `docs` DNS record. Add a proxied `AAAA` record named `books` with
+   address `100::` if that hostname has no record. In **Workers & Pages**, assign these routes:
+
+   | Worker | Route |
+   | --- | --- |
+   | `kappa-api-docs-preview` | `docs.planeteslab.org/kappa/*` (existing) |
+   | `<path>-api-docs` | `docs.planeteslab.org/<path>/*` for citrus, codata, planetes-ext, rendezvous, spectre, suitesparse, sundials |
+   | `<path>-book` | `books.planeteslab.org/<path>/*` for citrus, kappa, spectre |
+
+4. Verify the eight API landing pages and the three books on their public hosts, then push Quartz
+   on `v5`. The Quartz changes update the Software Suite links and remove the old book pages
+   and `mdbook-nav`. The old book and chapter URLs can return 404.
+5. Confirm that the new rustdoc logo loads, then delete the retired `PlanetesLAB/documentation`
+   repository in GitHub.

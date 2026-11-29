@@ -1,0 +1,256 @@
+name: Documentation
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: Cargo package to document
+        required: true
+        type: string
+      library:
+        description: Rust library name if it differs from the package name with underscores
+        type: string
+        default: ""
+      path:
+        description: Public path segment for the documentation
+        required: true
+        type: string
+      workspace:
+        description: Document all workspace libraries, with package as the landing page
+        type: boolean
+        default: false
+      macos:
+        description: Build API docs on macOS for libraries that require Apple frameworks
+        type: boolean
+        default: false
+      submodules:
+        type: boolean
+        default: false
+      apt-packages:
+        description: Space-separated Ubuntu build dependencies
+        type: string
+        default: ""
+      book-dir:
+        description: Optional directory containing book.toml
+        type: string
+        default: ""
+      rustdoc-header:
+        description: Optional HTML header in the calling repository
+        type: string
+        default: ""
+      worker:
+        description: Cloudflare Worker to deploy to
+        type: string
+        default: ""
+      cloudflare-account-id:
+        type: string
+        default: ""
+    secrets:
+      DEPS_TOKEN:
+        required: false
+      CLOUDFLARE_API_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.kind == 'api' && inputs.macos && 'macos-latest' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ${{ fromJSON(inputs.book-dir != '' && '["api", "book"]' || '["api"]') }}
+    env:
+      WORKER: ${{ matrix.kind == 'book' && format('{0}-book', inputs.path) || inputs.worker }}
+      ASSET_DIR: ${{ matrix.kind == 'book' && 'book-html' || 'doc' }}
+      DEPLOY_DOCS: ${{ inputs.cloudflare-account-id != '' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: ${{ matrix.kind == 'api' && inputs.submodules }}
+
+      - name: Install API build dependencies
+        if: matrix.kind == 'api' && !inputs.macos && inputs.apt-packages != ''
+        env:
+          APT_PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          read -r -a packages <<< "$APT_PACKAGES"
+          sudo apt-get update
+          sudo apt-get install -y -- "${packages[@]}"
+
+      - name: Build rustdoc
+        if: matrix.kind == 'api'
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+          DEPS_TOKEN: ${{ secrets.DEPS_TOKEN }}
+          PACKAGE: ${{ inputs.package }}
+          DOCUMENT_WORKSPACE: ${{ inputs.workspace }}
+          RUSTDOC_HEADER: ${{ inputs.rustdoc-header }}
+        run: |
+          if [ -n "$DEPS_TOKEN" ]; then
+            export GIT_CONFIG_COUNT=3
+            export GIT_CONFIG_KEY_0="url.https://x-access-token:${DEPS_TOKEN}@github.com/PlanetesLAB/.insteadOf"
+            export GIT_CONFIG_KEY_1="$GIT_CONFIG_KEY_0"
+            export GIT_CONFIG_KEY_2="$GIT_CONFIG_KEY_0"
+            export GIT_CONFIG_VALUE_0="https://github.com/PlanetesLAB/"
+            export GIT_CONFIG_VALUE_1="ssh://git@github.com/PlanetesLAB/"
+            export GIT_CONFIG_VALUE_2="git@github.com:PlanetesLAB/"
+          fi
+          if [ -z "$RUSTDOC_HEADER" ]; then
+            RUSTDOC_HEADER="$RUNNER_TEMP/rustdoc-header.html"
+            cat > "$RUSTDOC_HEADER" <<'HTML'
+          <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.10.0/dist/katex.min.css" integrity="sha384-9eLZqc9ds8eNjO3TmqPeYcDj8n+Qfa4nuSiGYa6DjLNcv9BtN69ZIulL9+8CqC9Y" crossorigin="anonymous">
+          <script src="https://cdn.jsdelivr.net/npm/katex@0.10.0/dist/katex.min.js"                  integrity="sha384-K3vbOmF2BtaVai+Qk37uypf7VrgBubhQreNQe9aGsz9lB63dIFiQVlJbr92dw2Lx" crossorigin="anonymous"></script>
+          <script src="https://cdn.jsdelivr.net/npm/katex@0.10.0/dist/contrib/auto-render.min.js"    integrity="sha384-kmZOZB5ObwgQnS/DuDg6TScgOiWWBiVt0plIRkZCmE6rDZGrEOQeHM5PcHi+nyqe" crossorigin="anonymous"></script>
+          <script>
+              document.addEventListener("DOMContentLoaded", function() {
+                  renderMathInElement(document.body, {
+                      delimiters: [
+                          {left: "$$", right: "$$", display: true},
+                          {left: "\\(", right: "\\)", display: false},
+                          {left: "$", right: "$", display: false},
+                          {left: "\\[", right: "\\]", display: true}
+                      ]
+                  });
+              });
+          </script>
+          HTML
+          fi
+          export CARGO_ENCODED_RUSTDOCFLAGS
+          CARGO_ENCODED_RUSTDOCFLAGS=$(printf '%s\037%s' '--html-in-header' "$RUSTDOC_HEADER")
+          selection=(--package "$PACKAGE")
+          if [ "$DOCUMENT_WORKSPACE" = true ]; then
+            selection=(--workspace)
+          fi
+          cargo +stable doc --locked --no-deps --document-private-items --lib \
+            "${selection[@]}" --target-dir target
+
+      - name: Prepare the public docs layout
+        if: matrix.kind == 'api'
+        env:
+          PACKAGE: ${{ inputs.package }}
+          LIBRARY: ${{ inputs.library }}
+          DOCS_PATH: ${{ inputs.path }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import posixpath
+          import re
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from urllib.parse import urlsplit, urlunsplit
+
+          docs = Path("target/doc")
+          library = os.environ["LIBRARY"] or os.environ["PACKAGE"].replace("-", "_")
+          public = os.environ["DOCS_PATH"]
+          if not re.fullmatch(r"[A-Za-z0-9_-]+", library) or not re.fullmatch(r"[a-z0-9-]+", public):
+              raise SystemExit("Invalid library name or public path")
+          if not (docs / library / "index.html").is_file():
+              raise SystemExit(f"Missing rustdoc landing page for {library}")
+
+          def public_path(path):
+              prefix, _, rest = path.partition("/")
+              return rest if prefix == library else path
+
+          attributes = re.compile(r'(\b(?:href|src|data-(?:static-)?root-path)=")([^"]*)"')
+          for page in docs.rglob("*.html"):
+              old_dir = page.relative_to(docs).parent.as_posix()
+              new_dir = public_path(page.relative_to(docs).as_posix())
+              new_dir = posixpath.dirname(new_dir) or "."
+
+              def rebase(match):
+                  attribute, value = match.groups()
+                  url = urlsplit(value)
+                  if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
+                      return match.group()
+                  target = posixpath.normpath(posixpath.join(old_dir, url.path))
+                  if target == ".." or target.startswith("../"):
+                      return match.group()
+                  relative = posixpath.relpath(public_path(target) or ".", new_dir)
+                  if url.path.endswith("/"):
+                      relative += "/"
+                  return attribute + urlunsplit(("", "", relative, url.query, url.fragment)) + '"'
+
+              html = page.read_text(encoding="utf-8")
+              page.write_text(attributes.sub(rebase, html), encoding="utf-8")
+
+          legacy = f"/{public}/{library}"
+          canonical = f"/{public}"
+          for entry in (docs / library).iterdir():
+              if entry.name != library and (docs / entry.name).exists():
+                  raise SystemExit(f"Rustdoc asset conflicts with {entry.name}")
+          with TemporaryDirectory(dir=docs.parent) as temporary:
+              crate = (docs / library).rename(Path(temporary) / library)
+              entries = sorted(crate.iterdir())
+              for entry in entries:
+                  entry.rename(docs / entry.name)
+
+          if (docs / library).is_dir():
+              # A same-named module owns its canonical URL, including its index.
+              redirects = []
+              for entry in entries:
+                  if (docs / library / entry.name).exists():
+                      continue
+                  src, dst = f"{legacy}/{entry.name}", f"{canonical}/{entry.name}"
+                  redirects.append(f"{src} {dst} 301")
+                  if (docs / entry.name).is_dir():
+                      redirects.append(f"{src}/* {dst}/:splat 301")
+          else:
+              redirects = [f"{legacy} {canonical}/ 301", f"{legacy}/* {canonical}/:splat 301"]
+          (docs / "_redirects").write_text("\n".join(redirects) + "\n", encoding="utf-8")
+          PY
+
+      - name: Build the book
+        if: matrix.kind == 'book'
+        env:
+          BOOK_DIR: ${{ inputs.book-dir }}
+        run: |
+          cargo +stable install --locked mdbook@0.5.4 mdbook-katex@0.10.0
+          mdbook build --dest-dir "$GITHUB_WORKSPACE/target/book-html" "$BOOK_DIR"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.path }}-${{ matrix.kind }}-docs
+          path: target/${{ env.ASSET_DIR }}
+          if-no-files-found: error
+
+      - name: Configure the docs Worker
+        if: env.DEPLOY_DOCS == 'true' && env.WORKER != ''
+        env:
+          DOCS_PATH: ${{ inputs.path }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          Path("target/wrangler-api-docs.json").write_text(json.dumps({
+              "name": os.environ["WORKER"],
+              "compatibility_date": "2026-10-13",
+              "workers_dev": True,
+              "assets": {"directory": "./" + os.environ["ASSET_DIR"], "base_path": "/" + os.environ["DOCS_PATH"]},
+          }), encoding="utf-8")
+          PY
+
+      - name: Deploy the docs
+        id: deploy
+        if: env.DEPLOY_DOCS == 'true' && env.WORKER != ''
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ inputs.cloudflare-account-id }}
+          wranglerVersion: "4.148.0"
+          command: deploy --config target/wrangler-api-docs.json
+
+      - name: Check the deployed landing page
+        if: steps.deploy.outcome == 'success'
+        env:
+          PREVIEW_URL: ${{ steps.deploy.outputs.deployment-url }}
+          DOCS_PATH: ${{ inputs.path }}
+        run: |
+          test -n "$PREVIEW_URL"
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 10 \
+            --output "$RUNNER_TEMP/api-docs.html" "${PREVIEW_URL%/}/$DOCS_PATH/"
+          grep -Fqi '<title>' "$RUNNER_TEMP/api-docs.html"
